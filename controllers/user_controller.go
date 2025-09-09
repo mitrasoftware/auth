@@ -1,0 +1,150 @@
+package controllers
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"shool/auth/initializers"
+	"shool/auth/models"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v4"
+	"golang.org/x/crypto/bcrypt"
+)
+
+func Signup(c *gin.Context) {
+	// Get the email/pass off req body
+
+	var body struct {
+		Name     string
+		Role     string
+		Phone    string
+		Father   string
+		Mother   string
+		DOB      string
+		Email    string
+		Password string
+	}
+
+	if c.Bind(&body) != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "Failed to read body",
+		})
+		return
+	}
+	// Hash the password
+	hash, err := bcrypt.GenerateFromPassword([]byte(body.Password), 10)
+
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "Failed to hash password",
+		})
+		return
+	}
+
+	// Create the user
+
+	user := models.User{
+		Name:     body.Name,
+		Role:     body.Role,
+		Phone:    body.Phone,
+		Father:   body.Father,
+		Mother:   body.Mother,
+		DOB:      body.DOB,
+		Email:    body.Email,
+		Password: string(hash)}
+
+	result := initializers.DB.Create(&user)
+
+	if result.Error != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "Failed to create user",
+		})
+		return
+	}
+
+	// Respond
+
+	c.JSON(http.StatusOK, gin.H{
+		"status": "Success",
+	})
+
+}
+
+func Login(c *gin.Context) {
+
+	// get the email and pass of req body
+
+	var body struct {
+		Email    string
+		Password string
+	}
+
+	if c.Bind(&body) != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "Failed to read body",
+		})
+		return
+	}
+	// Look up requested user
+	var user models.User
+	initializers.DB.First(&user, "email = ?", body.Email)
+
+	if user.ID == 0 {
+
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "Failed to read body",
+		})
+		return
+	}
+
+	// Compare sent in pass with saved user pass hash
+
+	err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(body.Password))
+	if err != nil {
+		fmt.Println(body.Password, user.Password)
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "Invalid password ",
+		})
+		return
+	}
+
+	// Generate a jwt token
+
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": user.ID,
+		"exp": time.Now().Add(time.Hour * 24 * 30).Unix(),
+	})
+
+	// sign and get the complete encoded token as a string using a secrete
+
+	tokenString, err := token.SignedString([]byte(os.Getenv("SECERET")))
+
+	if err != nil {
+
+		c.JSON(http.StatusBadRequest, gin.H{
+			"status": "Failed to create token ",
+			"error":  err,
+		})
+		panic(err)
+	}
+
+	// sned it back
+
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie("Authorization", tokenString, 3600*24*30, "", "", false, true)
+
+	c.JSON(http.StatusOK, gin.H{
+		"token": tokenString,
+	})
+}
+
+func Validate(c *gin.Context) {
+	user, _ := c.Get("user")
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "I'm Logged in",
+		"name":    user.(models.User).Name,
+	})
+}
